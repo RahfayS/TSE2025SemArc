@@ -70,7 +70,8 @@ def cluster_project(
     fig_add_texts=[True],
     # llm parameters
     llm_file:List[str]=None,
-    pattern_file:List[str]=None
+    pattern_file:List[str]=None,
+    dependency_json:str=None
     ):
 
     if len(data_paths) == 1 and data_paths[0].endswith('.txt'):
@@ -148,7 +149,8 @@ def cluster_project(
                 filelist_raw_sl=filelist_raw_sl, filelist_unified_sl=filelist_unified_sl, filelist_gt_sl=filelist_gt_sl,
                 stopword_files=stopword_files, save_to_csvfile=save_to_csvfile, csv_save_fn=csv_save_fn, 
                 var_weight=var_weight, num_topics=num_topics, alpha=alpha, eta=eta,gamma_threshold=gamma_threshold, random_state=random_state, lda_dtype=lda_dtype, lda_passes=lda_passes, lda_iterations=lda_iterations,
-                gt_json=gt_json_path, resolution=resolution,llm_file=llm_file,pattern_file=pattern_file
+                gt_json=gt_json_path, resolution=resolution,llm_file=llm_file,pattern_file=pattern_file,
+                dependency_json=dependency_json
             )
 
             if type(cluster_result) == tuple:
