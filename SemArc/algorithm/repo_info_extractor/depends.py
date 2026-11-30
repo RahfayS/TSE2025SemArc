@@ -1,16 +1,12 @@
-import os
+import hashlib
 import logging
-import subprocess
-import tempfile
-import shutil
 import json
 import pickle
+from pathlib import Path
+
 import networkx as nx
 
-from settings import DEPENDS_PATH, CACHE_PATH, DEPENDS_PUB_PATH, DEPENDS_TIMEOUT_SEC
-from algorithm.cache_manager import hash_file, cache_depends_info, get_cached_depends_info
-# from utils import subprocess_realtime_log
-from utils.filename_convertor import raw_paths_to_unified_paths
+from algorithm.cache_manager import cache_depends_info, get_cached_depends_info
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +65,6 @@ def parse_depends_db_func_pub(db_file_path):
     id2info = {i:{'file':fn, 'func_id':None, 'type':'file', 'object':None} for i, fn in enumerate(data['variables'])}
     # id2fn = {i:fn for i, fn in enumerate(data['variables'])}
 
-    print("obj2id:",obj2id)
     edge_dict = {}
     for file_dep in data['cells']:
         src_fid, dst_fid = file_dep['src'], file_dep['dest']
@@ -138,120 +133,79 @@ def mdg2graph(mdg_file):
     return di_graph
 
 
-def generate_and_parse_dependency_pub(src_path, prj_name, prj_id, result_folder, prj_lang, cache_dir) -> dict:
-    
-    if prj_lang.lower() in ['c', 'cpp', 'c++']:
-        analysis_type = 'cpp'
-    elif prj_lang.lower() in ['java']:
-        analysis_type = 'java'
-    elif prj_lang.lower() in ['python']:
-        analysis_type = 'python'
-    else:
-        raise Exception(f"Depends does not support {prj_lang}! Supported language are: C/C++, Java, python")
-    try:
-        src_path = raw_paths_to_unified_paths(src_path, '.')
-    except:
-        # src_path = raw_paths_to_unified_paths(src_path, '/')
-        pass
-    # result_folder = raw_paths_to_unified_paths(result_folder, '.')
-    result_folder='.\\ext_tools\\enre\\bash'
-    depends_jar_sha = hash_file(DEPENDS_PUB_PATH)
-    depends_inputs = (
-        src_path,
-        result_folder,
-        prj_name,
-        prj_lang,
-        prj_id,
-        depends_jar_sha
-    )
+def normalize_dependency_paths(graph, source_root):
+    """Keep internal Depends edges and use SemArc's repo-relative file names."""
+    root = Path(source_root).resolve()
 
-    dep_file_dict = {}
+    def relative_path(name):
+        path = Path(name.replace("\\", "/"))
+        if not path.is_absolute():
+            path = root / path
+        try:
+            relative = path.resolve().relative_to(root)
+        except ValueError:
+            return None
+        return relative.as_posix() if (root / relative).is_file() else None
 
-    cached_record = get_cached_depends_info(depends_inputs, cache_dir)
-    if cached_record != None:
-        logger.info(f"Found cached Depends result for {prj_name}...")
-        dep_file_dict['dep_result'] = cached_record['dep_result']['path']
-        dep_file_dict['edges_dict_func'] = cached_record['edges_dict_func']['path']
-        dep_file_dict['id2node_info'] = cached_record['id2node_info']['path']
-        return dep_file_dict
+    variables = []
+    index_map = {}
+    for old_index, name in enumerate(graph['variables']):
+        relative = relative_path(name)
+        if relative is not None:
+            index_map[old_index] = len(variables)
+            variables.append(relative)
+    if graph['variables'] and not variables:
+        raise ValueError(f"No Depends graph paths matched the source files in {root}")
 
-    logger.info(f"Extracting depends for {prj_name}...")
-    
-    # run depends
-    # tmp_folder = tempfile.mkdtemp()
-    # # cmd = f'java -Xmx51200m -jar {DEPENDS_PUB_PATH} --auto-include --detail --output-self-deps -f=json -s -p / -d {tmp_folder} {analysis_type} {src_path} {prj_name}'
-    # cmd = f'java -Xmx51200m -jar {DEPENDS_PUB_PATH} --auto-include --detail -f=json -s -p / -d {tmp_folder} {analysis_type} {src_path} {prj_name}'
-    # logger.debug(cmd)
-
-    # with open(os.path.join(result_folder, 'depends_stdout.log'), 'w') as fp:
-    #     # return_code = subprocess_realtime_log(cmd, log_level=logging.DEBUG)
-    #     # subprocess.run(cmd, shell=True, timeout=DEPENDS_TIMEOUT_SEC, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    #     subprocess.run(cmd, shell=True, timeout=DEPENDS_TIMEOUT_SEC, stdout=fp, stderr=fp)
-    # logger.info(f"Depends Finished.") 
-    # try:
-    #     shutil.move('depends.log', os.path.join(result_folder, 'depends.log'))
-    # except:
-    #     pass
-
-    # copy files
-    # shutil.copyfile(
-    #     os.path.join(tmp_folder, result_fn),
-    #     os.path.join(result_folder, result_fn)
-    #     )
-    src_abs_path = os.path.abspath(src_path)
-    if src_abs_path[-1] != os.sep:
-        src_abs_path = src_abs_path + os.sep
-    # result_fn = f'{prj_name}-file.json'
-    # with open(os.path.join(tmp_folder, result_fn), 'r') as f:
-    #     with open(os.path.join(result_folder, result_fn), 'w') as fo:
-    #         for line in f:
-    #             fo.write(line.replace(src_abs_path, '').strip())
-    
-    # logger.info(f"Copied Depends result to {result_folder}.") 
-    
-    ## parse and cache results
-
-    #替换为depends
-    # result_dep_fn = f'{prj_name}-file.json'
-    # result_fn = f'{prj_name}-file.pkl'
-    # with open(os.path.join(tmp_folder, result_dep_fn), 'r') as fp:
-    #     depends_result_dict = json.load(fp)
-
-    #替换为enre
-    result_dep_fn = f'".\\ext_tools\\enre\\bash\\bash_out_depends.json"'
-    result_fn = f'{prj_name}-file.pkl'
-    with open(result_dep_fn, 'r') as fp:
-        depends_result_dict = json.load(fp)
-
-    # # change fns
-    # for i, fn in enumerate(depends_result_dict['variables']):
-    #     depends_result_dict['variables'][i] = fn.replace(src_abs_path, '')
-    # for file_dep in depends_result_dict['cells']:
-    #     for dep in file_dep['details']:
-    #         for k in ['src', 'dest']:
-    #             dep[k]['object'] = dep[k]['object'].replace(src_abs_path, '')
-    #             dep[k]['file'] = dep[k]['file'].replace(src_abs_path, '')
-
-    with open(os.path.join(result_folder, result_fn), 'wb') as fp:
-        pickle.dump(depends_result_dict, fp)
-    dep_file_dict = {'dep_result': os.path.join(result_folder, result_fn)}
-
-    edges_dict_func, id2node_info = parse_depends_db_func_pub(depends_result_dict)
-    logger.debug(f"Parsed Depends result.") 
-    ed_fn = 'edges_dict_func.pkl'
-    node_fn = 'id2node_info.pkl'
-    with open(os.path.join(result_folder, ed_fn), 'wb') as fp:
-        pickle.dump(edges_dict_func, fp)
-    with open(os.path.join(result_folder, node_fn), 'wb') as fp:
-        pickle.dump(id2node_info, fp)
-
-    # cache results
-    dep_file_dict['edges_dict_func'] = os.path.join(result_folder, ed_fn)
-    dep_file_dict['id2node_info'] = os.path.join(result_folder, node_fn)
-    cache_depends_info(depends_inputs, dep_file_dict, cache_dir)
-        
-    return dep_file_dict
+    cells = []
+    for cell in graph['cells']:
+        if cell['src'] not in index_map or cell['dest'] not in index_map:
+            continue
+        details = []
+        for dependency in cell['details']:
+            src = relative_path(dependency['src']['file'])
+            dst = relative_path(dependency['dest']['file'])
+            if src is not None and dst is not None:
+                details.append({
+                    **dependency,
+                    'src': {**dependency['src'], 'file': src},
+                    'dest': {**dependency['dest'], 'file': dst},
+                })
+        cells.append({
+            **cell, 'src': index_map[cell['src']], 'dest': index_map[cell['dest']],
+            'details': details,
+        })
+    return {**graph, 'variables': variables, 'cells': cells}
 
 
-if __name__ == "__main__":
-    pass
+def generate_and_parse_dependency_pub(src_path, prj_name, prj_id, result_folder,
+                                      prj_lang, cache_dir, dependency_json=None):
+    if dependency_json is None and prj_name != 'bash-4.2':
+        raise ValueError('Supply --dependency-json for projects other than the bundled Bash demo')
+    graph_path = Path(dependency_json or 'ext_tools/enre/bash/bash_out_depends.json')
+    graph_bytes = graph_path.read_bytes()
+    graph_sha = hashlib.sha256(graph_bytes).hexdigest()
+    cache_inputs = (str(Path(src_path).resolve()), prj_name, prj_id, prj_lang, graph_sha)
+    cached = get_cached_depends_info(cache_inputs, cache_dir)
+    if cached is not None:
+        return {name: record['path'] for name, record in cached.items()}
+
+    graph = json.loads(graph_bytes)
+    if dependency_json is not None:
+        graph = normalize_dependency_paths(graph, src_path)
+    edges, nodes = parse_depends_db_func_pub(graph)
+    parsed_folder = Path(result_folder) / graph_sha
+    parsed_folder.mkdir(parents=True, exist_ok=True)
+    outputs = {
+        'dep_result': (f'{prj_name}-file.pkl', graph),
+        'edges_dict_func': ('edges_dict_func.pkl', edges),
+        'id2node_info': ('id2node_info.pkl', nodes),
+    }
+    paths = {}
+    for key, (filename, value) in outputs.items():
+        output = parsed_folder / filename
+        with output.open('wb') as file:
+            pickle.dump(value, file)
+        paths[key] = str(output)
+    cache_depends_info(cache_inputs, paths, cache_dir)
+    return paths
