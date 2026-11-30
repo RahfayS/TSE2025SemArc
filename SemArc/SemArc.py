@@ -43,6 +43,9 @@ if __name__ == '__main__':
         help='cache path',
         default=CACHE_PATH)    
         
+    parser.add_argument('--dependency-json',
+        help='path to the Depends JSON graph for a single input project')
+
     parser.add_argument('-s', '--stopword_file',
         metavar='',
         nargs='+',
@@ -79,6 +82,8 @@ if __name__ == '__main__':
         sys.exit(1)
 
     args = parser.parse_args()
+    if args.dependency_json and (len(args.datapath) != 1 or args.datapath[0].endswith('.txt')):
+        parser.error('--dependency-json requires one source directory')
         
     cluster_project(
         data_paths = args.datapath, 
@@ -91,5 +96,6 @@ if __name__ == '__main__':
         fig_add_texts = [False],
         generate_figures = not args.no_fig,
         pattern_file = args.archsem_file,
-        llm_file = args.codesem_file
+        llm_file = args.codesem_file,
+        dependency_json = args.dependency_json
     )
