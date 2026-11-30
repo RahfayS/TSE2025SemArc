@@ -3,17 +3,16 @@ from nltk.tokenize import word_tokenize
 import nltk
 import numpy as np
 import json
-from transformers import BertTokenizer, BertModel
-import torch
-from sklearn.decomposition import PCA
 import os
-from sentence_transformers import SentenceTransformer
 
 
 def get_sentence_vector(sentence, vector_size=100, window=5, min_count=1, workers=4):
-    nltk.download('punkt')
     # 分词
-    tokenized_sentence = word_tokenize(sentence.lower())  # 使用小写字母，确保一致性
+    try:
+        tokenized_sentence = word_tokenize(sentence.lower())
+    except LookupError:
+        nltk.download('punkt')
+        tokenized_sentence = word_tokenize(sentence.lower())  # 使用小写字母，确保一致性
 
     # Word2Vec模型训练
     model = Word2Vec([tokenized_sentence], vector_size=vector_size, window=window, min_count=min_count, workers=workers)
@@ -31,6 +30,9 @@ def get_sentence_vector(sentence, vector_size=100, window=5, min_count=1, worker
     return sentence_vector
 
 def get_sentence_vector_bert(sentence):
+    import torch
+    from transformers import BertTokenizer, BertModel
+
     os.environ['HTTP_PROXY'] = 'http://127.0.0.1:10809'
     os.environ['HTTPS_PROXY'] = 'http://127.0.0.1:10809'
     # 加载预训练的BERT模型和分词器
@@ -45,6 +47,8 @@ def get_sentence_vector_bert(sentence):
     return bert_embedding
 
 def get_sentence_vector_sentence_transformer(sentence):
+    from sentence_transformers import SentenceTransformer
+
     # 加载预训练的SentenceTransformer模型
     model = SentenceTransformer('all-MiniLM-L6-v2')
     # 获取句子向量
