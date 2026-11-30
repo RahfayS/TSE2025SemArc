@@ -1,6 +1,5 @@
 import numpy as np
 import json
-from sentence_transformers import SentenceTransformer
 from sklearn.metrics.pairwise import cosine_similarity
 from sklearn.cluster import KMeans
 from utils.sentence2matrix import get_sentence_vector_sentence_transformer, get_sentence_vector
