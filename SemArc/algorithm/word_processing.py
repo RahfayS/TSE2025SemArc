@@ -31,7 +31,7 @@ def clip_list(src_list,count):
     return clip_back
 
 def _words_from_files_batch_splittype(filenames, filepath:str='.', batchsize = 50):
-    filenames = [os.path.join(filepath, f) for f in filenames]
+    filenames = [os.path.abspath(os.path.join(filepath, f)) for f in filenames]
 
     var_words = []
     comment_words = []
@@ -44,22 +44,14 @@ def _words_from_files_batch_splittype(filenames, filepath:str='.', batchsize = 5
 
     # var_words
     for fns in fns_lists: 
-        # print(fns)
-        fns = '" "'.join(fns)
-        fns = '"' + fns + '"'
-        # ctag https://docs.ctags.io/en/latest/man/ctags.1.html?highlight=kinds#kinds
-        cmd = f'"{CTAG_PATH}" --kinds-c=+xp --output-format=json --extras=-{{anonymous}} {fns}'
-        p = subprocess.Popen(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=".")
-        try:
-            out, err = p.communicate()
-            return_code = p.returncode
-        except Exception as e:
-            print("error: " + e + " ")    
-            continue
-        if err:
-            print(bytes.decode(err))
-
-        out_str = bytes.decode(out)
+        result = subprocess.run(
+            [CTAG_PATH, '--kinds-c=+xp', '--output-format=json',
+             '--extras=-{anonymous}', *fns],
+            capture_output=True, text=True, errors='replace'
+        )
+        if result.returncode:
+            raise RuntimeError(f'ctags failed: {result.stderr.strip()}')
+        out_str = result.stdout
         for l in out_str.split(os.linesep):
             try:
                 j = json.loads(l)
