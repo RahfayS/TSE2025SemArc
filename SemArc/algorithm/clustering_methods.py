@@ -42,7 +42,8 @@ def clustering_method_dep_lda_func_weight(
     resolution=1.7,
     # llm
     llm_file=None,
-    pattern_file=None
+    pattern_file=None,
+    dependency_json=None
     ):
 
     USE_LDA = True
@@ -244,7 +245,10 @@ def clustering_method_dep_lda_func_weight(
     # region - load dep graph & pack dict all - pack lv 10!!!
     #加载依赖图和目录信息
     prj_info_path = raw_paths_to_unified_paths(os.path.join(INTERMIDIATE_INFO_PATH, prj_name), '.')
-    dep_file_dict = generate_and_parse_dependency_pub(src_path=src_path, prj_name=prj_name, prj_id=prj_id, result_folder=prj_info_path, prj_lang=prj_lang, cache_dir=cache_dir)
+    dep_file_dict = generate_and_parse_dependency_pub(
+        src_path=src_path, prj_name=prj_name, prj_id=prj_id, result_folder=prj_info_path,
+        prj_lang=prj_lang, cache_dir=cache_dir, dependency_json=dependency_json
+    )
     with open(dep_file_dict['edges_dict_func'], 'rb') as f:
         edges_dict_func = pickle.load(f)
     with open(dep_file_dict['id2node_info'], 'rb') as f:
@@ -278,61 +282,31 @@ def clustering_method_dep_lda_func_weight(
     # 计算依赖权重
     dep_edge_weight_dict = {(e[0], e[1]): 0  for e in dep_graph_ori.edges}
     #计算函数调用边的权重
-    if USE_FUNC:
-        if USE_PAGERANK:
-            FUNC_EDGE_WEIGHT_DICT = {
-                'Call': 1,
-                'Use': 1,
-                'Return': 1,
-                'Link': 1,
-            }
-            for k in list(FUNC_EDGE_WEIGHT_DICT.keys()):
-                FUNC_EDGE_WEIGHT_DICT[f'{k}(possible)'] = FUNC_EDGE_WEIGHT_DICT[k]/2
-            
-            # func_node_id_set = set(n for n in id2node_info if id2node_info[n]['type'] == 'function' or id2node_info[n]['type'] == 'functionimpl') #depends
-            func_node_id_set = set(n for n in id2node_info if id2node_info[n]['type'] == 'Function' or id2node_info[n]['type'] == 'Call') #enre
-            # func_node_id_set = set(n for n in id2node_info if id2node_info[n]['type'] == 'Method' or id2node_info[n]['type'] == 'Call') #enrejava
-            type_node_id_set = set(n for n in id2node_info if id2node_info[n]['type'] == 'type')
-            call_graph = nx.DiGraph()
-            call_graph.add_nodes_from(func_node_id_set)
-
-            call_graph_node_set = set(call_graph.nodes)
-            for e_type, ed in edges_dict_func.items():
-                for e,w in ed.items():
-                    if e[0] in call_graph_node_set and e[1] in call_graph_node_set:
-                        call_graph.add_edge(e[0], e[1], weight=FUNC_EDGE_WEIGHT_DICT.get(e_type, DEFAULT_CALL_GRAPH_WEIGHT)*w)
-            func2weight = nx.pagerank(call_graph, weight='weight')
-            min_val = min(func2weight.values())
-            for k in func2weight:
-                func2weight[k] = func2weight[k] / min_val
-            reversed_call_graph = call_graph.reverse(copy=True)
-            func2weight_reversed = nx.pagerank(reversed_call_graph, weight='weight')
-            min_val = min(func2weight_reversed.values())
-            for k in func2weight_reversed:
-                func2weight_reversed[k] = func2weight_reversed[k] / min_val
-
-            if USE_REVERSE_PAGERANK:
-                func2weight = func2weight_reversed
-            
-
-            func_weight_sorted = sorted(func2weight.values(), reverse=True)
-            avg_page_rank = sum(func2weight.values())/len(func2weight)
-            min_page_rank = min(func2weight.values())
-            # mean_func_weight = avg_page_rank
-            default_func_weight = min_page_rank
-            # important_pr_threshold = avg_page_rank
-            important_pr_threshold = func_weight_sorted[int(len(func_weight_sorted)*0.1)]
-        else: 
-            sum_func_weight = 0
-            len_func_weight = 0
-            for f, infos in func_info.items():
-                for d in infos.values():
-                    for v in d.values():
-                        sum_func_weight += v
-                        len_func_weight += 1
-            default_func_weight = sum_func_weight/len_func_weight
-    else:
-        logger.warning("NO FUNC WEIGHT!!!!!!!")
+    if USE_FUNC and USE_PAGERANK:
+        func2weight = {}
+        default_func_weight = important_pr_threshold = 1.0
+        edge_weights = {'Call': 1, 'Use': 1, 'Return': 1, 'Link': 1}
+        edge_weights.update({f'{name}(possible)': weight / 2 for name, weight in edge_weights.items()})
+        function_types = {'Function', 'Call', 'Method', 'function', 'functionimpl'}
+        call_graph = nx.DiGraph()
+        call_graph.add_nodes_from(node for node, info in id2node_info.items()
+                                  if info['type'] in function_types)
+        for edge_type, edges in edges_dict_func.items():
+            for (src, dst), count in edges.items():
+                if src in call_graph and dst in call_graph:
+                    weight = edge_weights.get(edge_type, DEFAULT_CALL_GRAPH_WEIGHT) * count
+                    call_graph.add_edge(src, dst, weight=weight)
+        if call_graph:
+            rank_graph = call_graph.reverse(copy=False) if USE_REVERSE_PAGERANK else call_graph
+            ranks = nx.pagerank(rank_graph, weight='weight')
+            minimum_rank = min(ranks.values())
+            func2weight = {node: rank / minimum_rank for node, rank in ranks.items()}
+            sorted_weights = sorted(func2weight.values(), reverse=True)
+            important_pr_threshold = sorted_weights[int(len(sorted_weights) * 0.1)]
+    elif USE_FUNC:
+        lengths = [length for infos in func_info.values()
+                   for details in infos.values() for length in details.values()]
+        default_func_weight = sum(lengths) / len(lengths) if lengths else 1.0
 
     # assign weight
     #分配权重给依赖边，如果两个函数属于一个文件则权重为0
@@ -372,8 +346,8 @@ def clustering_method_dep_lda_func_weight(
                     if USE_PAGERANK:
                         func_id_src = n1_info['func_id']
                         func_id_dst = n2_info['func_id']
-                        func_weight_src = func2weight[func_id_src] if func_id_src is not None else None
-                        func_weight_dst = func2weight[func_id_dst] if func_id_dst is not None else None
+                        func_weight_src = func2weight.get(func_id_src)
+                        func_weight_dst = func2weight.get(func_id_dst)
                         if func_weight_src == None:
                             func_weight_src = func2weight.get(e[0], default_func_weight)
                         if func_weight_dst == None:
@@ -468,7 +442,8 @@ def clustering_method_dep_lda_func_weight(
     # region - discrepency 比较聚类结果
     if USE_LDA:
         num_cluster = max(result_dep_dict.values())+1
-        result = cluster_with_topic_mat(file_topics_mat_norm, num_cluster, cluster_method = 'hierarchy')
+        result = ([0] if len(filenames) == 1 else
+                  cluster_with_topic_mat(file_topics_mat_norm, num_cluster, cluster_method='hierarchy'))
         result_lda_dict = dict(zip(filenames, result)) 
     else:
         result_lda_dict = result_dep_dict
@@ -482,7 +457,9 @@ def clustering_method_dep_lda_func_weight(
     select_metric = 'a2a_adj' #选择相似性度量方法
     max_metric = max(metrics_similarity_dep_lda[select_metric], metrics_similarity_dep_pkg[select_metric], metrics_similarity_pkg_lda[select_metric])
     
-    if USE_FUNC:
+    if max_metric == 0:
+        LDA_WEIGHT = 0
+    elif USE_FUNC:
         LDA_WEIGHT = (metrics_similarity_dep_lda[select_metric]/max_metric)**2
         edge_weight_dict['Pkg'] = (1- min(metrics_similarity_dep_pkg[select_metric]/max_metric, 1)) **2
     else:    
@@ -517,7 +494,7 @@ def clustering_method_dep_lda_func_weight(
     # endregion
 
     # region - weight pack (might apply weight)
-    if USE_PACK:
+    if USE_PACK and dep_graph_weighted_dep.size(weight='weight') > 0:
         # get pack result
         if USE_NEW_PACK:
             
@@ -613,7 +590,10 @@ def clustering_method_dep_lda_func_weight(
     if USE_WEIGHT:    
         dep_graph_weighted_dep_pack_lda = nx.DiGraph()
         dep_graph_weighted_dep_pack_lda.add_nodes_from(dep_graph_ori.nodes)
-        dep_graph_weighted_dep_pack_lda.add_edges_from((*e, {'weight':dep_edge_weight_dict[e]}) for e in dep_edge_weight_dict)
+        dep_graph_weighted_dep_pack_lda.add_edges_from(
+            (src, dst, {'weight': weight})
+            for (src, dst), weight in dep_edge_weight_dict.items() if weight > 0
+        )
     else:
         dep_graph_weighted_dep_pack_lda = dep_graph_ori.copy()
         dep_graph_weighted_dep_pack_lda.remove_edges_from(e for i, e in enumerate(dep_graph_ori.edges) if i % 4 == 0)
